@@ -171,29 +171,17 @@ async function generateConsolidatedPdf(data: ConsolidatedReportData): Promise<Bu
           is_total: false
         });
       }
-      // Subject Total column: FA1 | FA2 | ... | Total
-      flattenedCols.push({
-        subject_id: subj.subject_id,
-        subject_code: subj.subject_code,
-        subject_name: subj.subject_name,
-        assessment_id: `total_${subj.subject_id}`,
-        title: 'Total',
-        short_label: 'Total',
-        max_marks: subj.assessments.reduce((sum, a) => sum + (a.max_marks || 0), 0),
-        width: 0,
-        is_total: true
-      });
       subjectSpans.push({
         subject_code: subj.subject_code,
         subject_name: subj.subject_name,
-        colCount: subj.assessments.length + 1,
+        colCount: subj.assessments.length,
         width: 0
       });
     }
   }
 
   const totalCols = flattenedCols.length;
-  const colWidth = Math.max(85, Math.floor(remainingWidth / Math.max(1, totalCols)));
+  const colWidth = Math.max(58, Math.floor(remainingWidth / Math.max(1, totalCols)));
   flattenedCols.forEach(c => (c.width = colWidth));
 
   let currentSpanIdx = 0;
@@ -429,8 +417,8 @@ async function generateConsolidatedPdf(data: ConsolidatedReportData): Promise<Bu
           displayText = String(val);
           isBold = true;
           textColor = COLORS.textDark;
-        } else if (val === '—') {
-          displayText = '—';
+        } else if (val === '—' || val === '-') {
+          displayText = '-';
           textColor = COLORS.textMuted;
         } else {
           displayText = String(val);
@@ -843,8 +831,8 @@ async function generateStudentPdf(data: StudentIndividualReportData): Promise<Bu
           textColor = COLORS.primaryDark;
           if (subjPubTotal === null) subjPubTotal = 0;
           subjPubTotal += val;
-        } else if (val === '—') {
-          displayText = '—';
+        } else if (val === '—' || val === '-') {
+          displayText = '-';
           textColor = COLORS.textMuted;
         } else {
           displayText = String(val);

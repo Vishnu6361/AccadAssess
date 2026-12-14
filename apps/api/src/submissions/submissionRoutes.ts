@@ -698,7 +698,12 @@ router.get('/:id/versions/:versionId/files/:fileId/blob', async (req: Request, r
     return res.status(404).json({ error: { code: 'FILE_NOT_FOUND', message: 'File not found in storage' } });
   }
 
-  res.setHeader('Content-Type', targetFile.mime_type || 'application/pdf');
+  const isPdfMagic = fileData.buffer.subarray(0, 1024).toString('latin1').includes('%PDF-');
+  const resolvedMime = (isPdfMagic || String(targetFile.original_filename || '').toLowerCase().endsWith('.pdf'))
+    ? 'application/pdf'
+    : (targetFile.mime_type || fileData.mimeType || 'application/octet-stream');
+
+  res.setHeader('Content-Type', resolvedMime);
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(targetFile.original_filename || 'file.pdf')}"`);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'private, max-age=3600');

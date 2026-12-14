@@ -29,6 +29,7 @@ import {
 } from '../../services/apiClient';
 import { StatusBadge } from '../../components/StatusBadge';
 import { RubricBreakdownSection } from '../../components/RubricBreakdownSection';
+import { isPdfDocument } from '../../utils/pdfUtils';
 
 const PdfViewer = React.lazy(() => import('../../components/PdfViewer').then(m => ({ default: m.PdfViewer })));
 
@@ -112,7 +113,7 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
   };
 
   const handlePreviewFile = async (submissionId: string, versionId: string, file: SubmittedFileDTO, assessmentTitle: string) => {
-    const isPdf = file.mime_type === 'application/pdf' || file.original_filename.toLowerCase().endsWith('.pdf');
+    const isPdf = isPdfDocument({ filename: file.original_filename, mimeType: file.mime_type });
     if (!isPdf) {
       setNoticeMessage(`In-app preview is optimized for PDF files. File "${file.original_filename}" can be downloaded for offline viewing.`);
       return;
@@ -177,7 +178,7 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
 
   const getFileIcon = (mimeType: string, filename: string) => {
     const lower = filename.toLowerCase();
-    if (mimeType.includes('pdf') || lower.endsWith('.pdf')) {
+    if (isPdfDocument({ filename, mimeType })) {
       return <FileText className="w-4 h-4 text-red-600 flex-shrink-0" />;
     }
     if (mimeType.includes('presentation') || mimeType.includes('powerpoint') || lower.endsWith('.ppt') || lower.endsWith('.pptx')) {
@@ -411,7 +412,7 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
 
                   <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                     {sub.files.map((file) => {
-                      const isPdf = file.mime_type === 'application/pdf' || file.original_filename.toLowerCase().endsWith('.pdf');
+                      const isPdf = isPdfDocument({ filename: file.original_filename, mimeType: file.mime_type });
                       const isDownloading = downloadingFileId === file.id;
 
                       return (

@@ -304,7 +304,8 @@ router.get('/:id/document', async (req: Request, res: Response) => {
   }
 
   const storageKey = assessment.document_storage_key || (assessment.instruction_files && assessment.instruction_files[0]?.storage_path);
-  if (!storageKey) {
+  const inlineFile = assessment.instruction_files?.find((f: any) => Boolean(f?.file_base64));
+  if (!storageKey && !inlineFile) {
     return res.status(404).json({
       error: { code: 'DOCUMENT_NOT_FOUND', message: 'No document attached to this assessment' }
     });
@@ -368,15 +369,37 @@ router.get('/:id/document', async (req: Request, res: Response) => {
     });
   }
 
-  const doc = await repo.getDocumentBlob(storageKey);
+  let doc: { buffer: Buffer; mimeType: string; filename: string } | null = null;
+  if (storageKey) {
+    doc = await repo.getDocumentBlob(storageKey);
+  }
+  if (!doc && inlineFile?.file_base64) {
+    const rawBase64 = String(inlineFile.file_base64).includes(',')
+      ? String(inlineFile.file_base64).split(',')[1]
+      : String(inlineFile.file_base64);
+    const buffer = Buffer.from(rawBase64, 'base64');
+    const fallbackName = inlineFile.file_name || inlineFile.filename || assessment.document_filename || 'Assignment-Document.pdf';
+    doc = {
+      buffer,
+      mimeType: inlineFile.mime_type || assessment.document_mime_type || 'application/octet-stream',
+      filename: fallbackName
+    };
+  }
   if (!doc) {
     return res.status(404).json({
       error: { code: 'DOCUMENT_BYTES_NOT_FOUND', message: 'Document binary not found in storage' }
     });
   }
 
-  res.setHeader('Content-Type', doc.mimeType);
-  res.setHeader('Content-Disposition', `inline; filename="${doc.filename}"`);
+  const isPdfMagic = doc.buffer.subarray(0, 1024).toString('latin1').includes('%PDF-');
+  const resolvedFilename = doc.filename || assessment.document_filename || inlineFile?.file_name || inlineFile?.filename || 'Assignment-Document.pdf';
+  const resolvedMime = (isPdfMagic || resolvedFilename.toLowerCase().endsWith('.pdf'))
+    ? 'application/pdf'
+    : (doc.mimeType || 'application/octet-stream');
+  const disposition = req.query.download === 'true' ? 'attachment' : 'inline';
+
+  res.setHeader('Content-Type', resolvedMime);
+  res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(resolvedFilename)}"`);
   res.setHeader('Content-Length', doc.buffer.length);
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -395,7 +418,8 @@ router.get('/:id/document-url', async (req: Request, res: Response) => {
   }
 
   const storageKey = assessment.document_storage_key || (assessment.instruction_files && assessment.instruction_files[0]?.storage_path);
-  if (!storageKey) {
+  const inlineFile = assessment.instruction_files?.find((f: any) => Boolean(f?.file_base64));
+  if (!storageKey && !inlineFile) {
     return res.status(404).json({
       error: { code: 'DOCUMENT_NOT_FOUND', message: 'No document attached to this assessment' }
     });
@@ -459,13 +483,16 @@ router.get('/:id/document-url', async (req: Request, res: Response) => {
     });
   }
 
-  const signedUrl = repo.getSignedDocumentUrl ? await repo.getSignedDocumentUrl(storageKey) : null;
+  const signedUrl = (storageKey && repo.getSignedDocumentUrl) ? await repo.getSignedDocumentUrl(storageKey) : null;
+  const resolvedFilename = assessment.document_filename || (assessment.instruction_files && (assessment.instruction_files[0]?.file_name || assessment.instruction_files[0]?.filename));
+  const resolvedMime = assessment.document_mime_type || (assessment.instruction_files && assessment.instruction_files[0]?.mime_type);
+  const resolvedSize = assessment.document_size_bytes ?? (assessment.instruction_files && assessment.instruction_files[0]?.size_bytes) ?? null;
   return res.status(200).json({
     document: {
-      storage_key: storageKey,
-      filename: assessment.document_filename || (assessment.instruction_files && assessment.instruction_files[0]?.file_name),
-      size_bytes: assessment.document_size_bytes,
-      mime_type: assessment.document_mime_type,
+      storage_key: storageKey || null,
+      filename: resolvedFilename,
+      size_bytes: resolvedSize,
+      mime_type: resolvedMime,
       signed_url: signedUrl,
       download_url: `/api/v1/assessments/${assessment.id}/document`
     }

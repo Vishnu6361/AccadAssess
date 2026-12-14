@@ -39,6 +39,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 const PdfViewer = React.lazy(() => import('../../components/PdfViewer').then(m => ({ default: m.PdfViewer })));
 import { assessmentApi, AssessmentDTO, submissionApi, SubmissionDTO, authApi } from '../../services/apiClient';
 import { formatClassName, AssessmentType, QuizQuestion, QuizOption } from '@smartfa/contracts';
+import { isPdfDocument, resolveAssessmentDocumentMeta } from '../../utils/pdfUtils';
 import { ProctorMenteeReport } from '../proctor/ProctorMenteeReport';
 import { AssessmentMarksReportModal } from '../reports/AssessmentMarksReportModal';
 
@@ -757,7 +758,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+    if (!isPdfDocument({ filename: file.name, mimeType: file.type })) {
       setEditPdfError('Only PDF files (.pdf) are accepted for the assignment document.');
       return;
     }
@@ -2271,7 +2272,8 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
             const selectedTypes: AssessmentType[] = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
               ? selectedAssessment.assessment_types
               : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
-            const hasInstructionFile = Boolean(selectedAssessment.document_storage_key || selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files.length > 0));
+            const docMeta = resolveAssessmentDocumentMeta(selectedAssessment);
+            const hasInstructionFile = docMeta.hasDocument;
 
             return (
               <>
@@ -2846,33 +2848,42 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
             <div className="space-y-6">
               {/* Optional Reference Instruction Attachment (when File-Based is NOT enabled) */}
               {!selectedTypes.includes('file_based') && hasInstructionFile && (
-                <div className="card-surface p-4 border border-academic-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center space-x-3">
-                    <div className="p-2 rounded bg-academic-lightGreen text-academic-primaryGreen">
-                      <FileText className="w-4 h-4" />
+                <div className="card-surface p-4 border border-academic-border space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center space-x-3">
+                      <div className="p-2 rounded bg-academic-lightGreen text-academic-primaryGreen">
+                        <FileText className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="font-bold text-academic-deepGreen text-xs">
+                          Reference Instruction Attachment: {docMeta.filename || 'Instructions.pdf'}
+                        </p>
+                        <p className="text-[11px] text-academic-muted">
+                          {docMeta.sizeBytes ? `${(docMeta.sizeBytes / 1024).toFixed(1)} KB • ` : ''}Optional teacher reference file. No answer file upload is required.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-bold text-academic-deepGreen text-xs">
-                        Reference Instruction Attachment: {selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name) || 'Instructions.pdf'}
-                      </p>
-                      <p className="text-[11px] text-academic-muted">
-                        Optional teacher reference file. No answer file upload is required.
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDocument(selectedAssessment.id, docMeta.filename || undefined)}
+                      disabled={downloadingDocId === selectedAssessment.id}
+                      className="btn-secondary text-xs inline-flex items-center min-h-[38px]"
+                    >
+                      {downloadingDocId === selectedAssessment.id ? (
+                        <Loader2 className="w-4 h-4 mr-1.5 animate-spin text-academic-primaryGreen" />
+                      ) : (
+                        <Download className="w-4 h-4 mr-1.5 text-academic-primaryGreen" />
+                      )}
+                      <span>Download Reference</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadDocument(selectedAssessment.id, selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name))}
-                    disabled={downloadingDocId === selectedAssessment.id}
-                    className="btn-secondary text-xs inline-flex items-center min-h-[38px]"
-                  >
-                    {downloadingDocId === selectedAssessment.id ? (
-                      <Loader2 className="w-4 h-4 mr-1.5 animate-spin text-academic-primaryGreen" />
-                    ) : (
-                      <Download className="w-4 h-4 mr-1.5 text-academic-primaryGreen" />
-                    )}
-                    <span>Download Reference</span>
-                  </button>
+                  {docMeta.isPdf && (
+                    <div className="pt-2">
+                      <React.Suspense fallback={<div className="flex items-center justify-center p-6"><Loader2 className="w-5 h-5 animate-spin text-academic-primaryGreen" /><span className="ml-2 text-xs text-academic-muted">Loading PDF Preview...</span></div>}>
+                        <PdfViewer assessmentId={selectedAssessment.id} filename={docMeta.filename || 'Assignment-Brief.pdf'} />
+                      </React.Suspense>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2901,17 +2912,17 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                           </div>
                           <div>
                             <p className="font-bold text-academic-deepGreen text-sm">
-                              {selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name) || 'Assignment-Brief.pdf'}
+                              {docMeta.filename || 'Assignment-Brief.pdf'}
                             </p>
                             <p className="text-[11px] text-academic-muted font-mono mt-0.5">
-                              {selectedAssessment.document_size_bytes ? `${(selectedAssessment.document_size_bytes / 1024).toFixed(1)} KB &bull; ` : ''}Authoritative Instruction File
+                              {docMeta.sizeBytes ? `${(docMeta.sizeBytes / 1024).toFixed(1)} KB • ` : ''}Authoritative Instruction File
                             </p>
                           </div>
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => handleDownloadDocument(selectedAssessment.id, selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name))}
+                          onClick={() => handleDownloadDocument(selectedAssessment.id, docMeta.filename || undefined)}
                           disabled={downloadingDocId === selectedAssessment.id}
                           className="btn-secondary text-xs inline-flex items-center min-h-[40px]"
                         >
@@ -2925,10 +2936,10 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                       </div>
 
                       {/* Embedded PDF Viewer if PDF */}
-                      {(selectedAssessment.document_filename?.toLowerCase().endsWith('.pdf') || !selectedAssessment.document_filename) && selectedAssessment.document_storage_key && (
+                      {docMeta.isPdf && (
                         <div className="pt-2">
                           <React.Suspense fallback={<div className="flex items-center justify-center p-6"><Loader2 className="w-5 h-5 animate-spin text-academic-primaryGreen" /><span className="ml-2 text-xs text-academic-muted">Loading PDF Preview...</span></div>}>
-                            <PdfViewer assessmentId={selectedAssessment.id} filename={selectedAssessment.document_filename} />
+                            <PdfViewer assessmentId={selectedAssessment.id} filename={docMeta.filename || 'Assignment-Brief.pdf'} />
                           </React.Suspense>
                         </div>
                       )}
@@ -3075,7 +3086,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                               </span>
                             </div>
                             <span className="text-[11px] font-mono text-academic-muted">
-                              {wordCount} {wordCount === 1 ? 'word' : 'words'} &bull; {charCount} chars
+                              {wordCount} {wordCount === 1 ? 'word' : 'words'} • {charCount} chars
                             </span>
                           </div>
 
@@ -3123,7 +3134,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                       </span>
                       <h3 className="text-base font-bold text-academic-deepGreen flex items-center mt-1">
                         <CheckCircle2 className="w-4 h-4 mr-2 text-academic-primaryGreen" />
-                        Quiz (MCQ) &bull; {draftQuizQuestions.length} Questions
+                        Quiz (MCQ) • {draftQuizQuestions.length} Questions
                       </h3>
                       <p className="text-xs text-academic-muted mt-0.5">
                         Select exactly one option per question. Answers are autosaved as you make selections.
@@ -3419,11 +3430,11 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                         </div>
                         <div>
                           <p className="font-bold text-academic-deepGreen text-sm">
-                            {selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name) || 'Instruction-Document.pdf'}
+                            {docMeta.filename || 'Instruction-Document.pdf'}
                           </p>
                           <p className="text-[11px] text-academic-muted font-mono mt-0.5">
-                            {selectedAssessment.document_size_bytes
-                              ? `${(selectedAssessment.document_size_bytes / 1024).toFixed(1)} KB &bull; `
+                            {docMeta.sizeBytes
+                              ? `${(docMeta.sizeBytes / 1024).toFixed(1)} KB • `
                               : ''}Uploaded Instruction File
                           </p>
                         </div>
@@ -3432,7 +3443,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                       <div className="flex items-center space-x-2">
                         <button
                           type="button"
-                          onClick={() => handleDownloadDocument(selectedAssessment.id, selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name))}
+                          onClick={() => handleDownloadDocument(selectedAssessment.id, docMeta.filename || undefined)}
                           disabled={downloadingDocId === selectedAssessment.id}
                           className="btn-secondary text-xs inline-flex items-center min-h-[40px]"
                         >
@@ -3459,10 +3470,10 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                     </div>
 
                     {/* Embedded PDF Viewer if PDF */}
-                    {(selectedAssessment.document_filename?.toLowerCase().endsWith('.pdf') || !selectedAssessment.document_filename) && selectedAssessment.document_storage_key && (
+                    {docMeta.isPdf && (
                       <div className="pt-2">
                         <React.Suspense fallback={<div className="flex items-center justify-center p-6"><Loader2 className="w-5 h-5 animate-spin text-academic-primaryGreen" /><span className="ml-2 text-xs text-academic-muted">Loading preview...</span></div>}>
-                          <PdfViewer assessmentId={selectedAssessment.id} filename={selectedAssessment.document_filename} />
+                          <PdfViewer assessmentId={selectedAssessment.id} filename={docMeta.filename || 'Instruction-Document.pdf'} />
                         </React.Suspense>
                       </div>
                     )}
@@ -3567,7 +3578,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                       Quiz (Multiple Choice Questions)
                     </h3>
                     <p className="text-xs text-academic-muted mt-0.5">
-                      Auto-scored upon submission. Total: {draftQuizQuestions.length} Questions &bull; {draftQuizQuestions.reduce((s, q) => s + (q.marks || 1), 0)} Marks
+                      Auto-scored upon submission. Total: {draftQuizQuestions.length} Questions • {draftQuizQuestions.reduce((s, q) => s + (q.marks || 1), 0)} Marks
                     </p>
                   </div>
                   {selectedAssessment.status === 'published' ? (
