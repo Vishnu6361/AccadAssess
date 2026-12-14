@@ -97,8 +97,15 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         throw new Error('No PDF source provided');
       }
 
-      if (!arrayBuffer) {
+      if (!arrayBuffer || arrayBuffer.byteLength === 0) {
         throw new Error('Failed to retrieve binary document buffer');
+      }
+
+      // Validate PDF magic header within first 1024 bytes (supports extensionless/incomplete metadata)
+      const headerSlice = new Uint8Array(arrayBuffer.slice(0, Math.min(1024, arrayBuffer.byteLength)));
+      const headerText = new TextDecoder('latin1').decode(headerSlice);
+      if (!headerText.includes('%PDF-')) {
+        throw new Error('Invalid PDF content: document does not contain a valid PDF header.');
       }
 
       const loadingTask = pdfjsLib.getDocument({
@@ -251,7 +258,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
     pdfDoc.getPage(currentPage).then(page => {
       const unscaledViewport = page.getViewport({ scale: 1 });
       const containerWidth = containerRef.current?.clientWidth || 800;
-      const availableWidth = Math.max(containerWidth - 48, 320);
+      const availableWidth = Math.max(containerWidth - 32, 240);
       const fitScale = Math.min(Math.max(availableWidth / unscaledViewport.width, 0.6), 2.5);
       setScale(Number(fitScale.toFixed(2)));
     });
@@ -264,6 +271,16 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       if (directUrl) {
         const res = await fetch(directUrl);
         const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename || 'document.pdf';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } else if (customFetchBlob) {
+        const blob = await customFetchBlob();
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;

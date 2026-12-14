@@ -36,6 +36,7 @@ import {
 import { StatusBadge } from '../../components/StatusBadge';
 
 const PdfViewer = React.lazy(() => import('../../components/PdfViewer').then(m => ({ default: m.PdfViewer })));
+import { isPdfDocument } from '../../utils/pdfUtils';
 
 interface EvaluationGradingProps {
   activeRole?: string;
@@ -210,7 +211,7 @@ export const EvaluationGrading: React.FC<EvaluationGradingProps> = () => {
     setGeneralFeedback(existing?.general_feedback || '');
 
     // Auto-select first PDF for preview if available
-    const firstPdf = row.files.find(f => f.mime_type === 'application/pdf' || f.original_filename.toLowerCase().endsWith('.pdf'));
+    const firstPdf = row.files.find(f => isPdfDocument({ filename: f.original_filename, mimeType: f.mime_type }));
     if (firstPdf) {
       handlePreviewSubmittedFile(row, firstPdf);
     }
@@ -231,7 +232,7 @@ export const EvaluationGrading: React.FC<EvaluationGradingProps> = () => {
 
   // Handle previewing file inside evaluation modal
   const handlePreviewSubmittedFile = async (row: StudentLedgerRowDTO, file: SubmittedFileDTO) => {
-    const isPdf = file.mime_type === 'application/pdf' || file.original_filename.toLowerCase().endsWith('.pdf');
+    const isPdf = isPdfDocument({ filename: file.original_filename, mimeType: file.mime_type });
     if (!isPdf) {
       setPreviewNotice(`In-app preview is optimized for PDF documents. "${file.original_filename}" can be downloaded for offline review.`);
       setPreviewingFile(file);
@@ -392,7 +393,7 @@ export const EvaluationGrading: React.FC<EvaluationGradingProps> = () => {
 
   const getFileIcon = (mimeType: string, filename: string) => {
     const lower = filename.toLowerCase();
-    if (mimeType.includes('pdf') || lower.endsWith('.pdf')) {
+    if (isPdfDocument({ filename, mimeType })) {
       return <FileText className="w-4 h-4 text-red-600 flex-shrink-0" />;
     }
     if (mimeType.includes('presentation') || mimeType.includes('powerpoint') || lower.endsWith('.ppt') || lower.endsWith('.pptx')) {
