@@ -102,8 +102,10 @@ export function getShortAssessmentLabel(title: string, index: number): string {
 export class AssessmentReportService {
   private client: SupabaseClient;
 
-  constructor() {
-    if (isLiveSupabaseConfigured && supabaseAdmin) {
+  constructor(customClient?: SupabaseClient) {
+    if (customClient) {
+      this.client = customClient;
+    } else if (isLiveSupabaseConfigured && supabaseAdmin) {
       this.client = supabaseAdmin;
     } else {
       const url = process.env.SUPABASE_URL || '';
@@ -370,12 +372,13 @@ export class AssessmentReportService {
     // 4. Fetch Assessments dynamically per subject
     const assQuery = this.client
       .from('assessments')
-      .select('id, class_subject_id, title, max_marks, status, deadline_at, created_at')
+      .select('id, class_subject_id, title, max_marks, status, deadline_at, created_at, publishing_audience')
       .in('class_subject_id', csIds.length > 0 ? csIds : ['00000000-0000-0000-0000-000000000000'])
       .neq('status', 'deletion_pending');
 
     const { data: assessmentsData } = await assQuery;
     const allAssessments = assessmentsData || [];
+    const assessmentMetaMap = new Map(allAssessments.map(a => [a.id, a]));
 
     // Check result publications for each assessment
     const assIds = allAssessments.map(a => a.id);
@@ -384,6 +387,19 @@ export class AssessmentReportService {
       .select('assessment_id, published_at')
       .in('assessment_id', assIds.length > 0 ? assIds : ['00000000-0000-0000-0000-000000000000']);
     const publishedAssessmentIds = new Set((publications || []).map(p => p.assessment_id));
+
+    // Fetch selected-student targets so unassigned students show '-' instead of 'Not Submitted'
+    const { data: targetsData } = await this.client
+      .from('assessment_student_targets')
+      .select('assessment_id, student_id')
+      .in('assessment_id', assIds.length > 0 ? assIds : ['00000000-0000-0000-0000-000000000000']);
+    const targetsByAssessment = new Map<string, Set<string>>();
+    for (const t of targetsData || []) {
+      if (!targetsByAssessment.has(t.assessment_id)) {
+        targetsByAssessment.set(t.assessment_id, new Set());
+      }
+      targetsByAssessment.get(t.assessment_id)!.add(t.student_id);
+    }
 
     // Group assessments by subject strictly ordered by sequential FA numbering
     const subjectGroups: SubjectColumnGroup[] = [];
@@ -503,6 +519,23 @@ export class AssessmentReportService {
         let subjMaxPublished = 0;
 
         for (const ass of grp.assessments) {
+          const assMeta = assessmentMetaMap.get(ass.assessment_id);
+          const isTargeted = assMeta?.publishing_audience === 'selected';
+          const isAssigned = !isTargeted || Boolean(targetsByAssessment.get(ass.assessment_id)?.has(stId));
+
+          if (!isAssigned) {
+            // Student was not assigned this selected-student assessment -> single hyphen '-'
+            marks[ass.assessment_id] = {
+              value: '-',
+              status: 'not_applicable',
+              raw_score: null,
+              max_marks: ass.max_marks,
+              subject_id: grp.subject_id,
+              assessment_id: ass.assessment_id
+            };
+            continue;
+          }
+
           const sub = subMap.get(`${ass.assessment_id}:${stId}`);
           const ev = sub ? evalMap.get(sub.id) : null;
           const isPublished = publishedAssessmentIds.has(ass.assessment_id);
