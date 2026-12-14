@@ -129,6 +129,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     setErrorMessage(null);
     const nextTitle = computeNextTitleForSubject(formClassSubjectId);
     setFormTitle(nextTitle);
+    setFormAssessmentTypes([]);
     setShowCreateModal(true);
   };
   const [showPublishConfirmModal, setShowPublishConfirmModal] = useState(false);
@@ -158,6 +159,8 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
   const [editSubmissionsCount, setEditSubmissionsCount] = useState<number>(0);
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editAssessmentTypes, setEditAssessmentTypes] = useState<AssessmentType[]>([]);
+  const [isUpdatingSections, setIsUpdatingSections] = useState<boolean>(false);
 
   // Delete Assessment State
   const [deletingAssessment, setDeletingAssessment] = useState<AssessmentDTO | null>(null);
@@ -181,7 +184,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
   const [formExtensionDeadline, setFormExtensionDeadline] = useState<string>('');
   const [formLatePenaltyMode, setFormLatePenaltyMode] = useState<'none' | 'fixed'>('none');
   const [formLatePenaltyMarks, setFormLatePenaltyMarks] = useState<number>(5);
-  const [formAssessmentTypes, setFormAssessmentTypes] = useState<AssessmentType[]>(['file_based']);
+  const [formAssessmentTypes, setFormAssessmentTypes] = useState<AssessmentType[]>([]);
 
   // Selected Assessment - Draft Questions & Rubric Live State
   const [draftQuestions, setDraftQuestions] = useState<ManualQuestionItem[]>([]);
@@ -381,17 +384,41 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     );
   };
 
+  const studentAnswersRef = useRef<Record<string, string>>({});
+  const studentQuizAnswersRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    studentAnswersRef.current = studentAnswers;
+  }, [studentAnswers]);
+
+  useEffect(() => {
+    studentQuizAnswersRef.current = studentQuizAnswers;
+  }, [studentQuizAnswers]);
+
   const loadStudentAnswers = useCallback(async (assessmentId: string, currentSub?: SubmissionDTO | null) => {
     if (!isStudent) return;
     try {
       const serverDraft = await submissionApi.getDraft(assessmentId);
-      if (serverDraft && Array.isArray(serverDraft.answers) && serverDraft.answers.length > 0) {
-        const map: Record<string, string> = {};
-        serverDraft.answers.forEach((a: any) => {
-          if (a.question_id) map[a.question_id] = a.answer_text;
-          if (a.question_order) map[`q-${a.question_order}`] = a.answer_text;
-        });
-        setStudentAnswers(map);
+      const hasDraftAnswers = Boolean(serverDraft && Array.isArray(serverDraft.answers) && serverDraft.answers.length > 0);
+      const hasDraftQuiz = Boolean(serverDraft && Array.isArray(serverDraft.quiz_answers) && serverDraft.quiz_answers.length > 0);
+      if (hasDraftAnswers || hasDraftQuiz) {
+        if (hasDraftAnswers) {
+          const map: Record<string, string> = {};
+          serverDraft.answers.forEach((a: any) => {
+            if (a.question_id) map[a.question_id] = a.answer_text;
+            if (a.question_order) map[`q-${a.question_order}`] = a.answer_text;
+          });
+          setStudentAnswers(map);
+        }
+        if (hasDraftQuiz) {
+          const qMap: Record<string, string> = {};
+          serverDraft.quiz_answers.forEach((qa: any) => {
+            if (qa.quiz_question_id && qa.selected_option_id) {
+              qMap[qa.quiz_question_id] = qa.selected_option_id;
+            }
+          });
+          setStudentQuizAnswers(qMap);
+        }
         setDraftSaveStatus('saved');
         if (serverDraft.updated_at) {
           setDraftLastSavedTime(new Date(serverDraft.updated_at));
@@ -524,16 +551,29 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
         if (existing.max_files) {
           setDraftMaxFiles(existing.max_files);
         }
+        const existingTypes = existing.assessment_types && existing.assessment_types.length > 0
+          ? existing.assessment_types
+          : (existing.questions?.length ? ['manual_questions'] : ['file_based']);
+        if (activeRole !== 'proctor') {
+          if (existingTypes.includes('file_based')) {
+            setActiveTab('file_based');
+          } else if (existingTypes.includes('manual_questions')) {
+            setActiveTab('questions');
+          } else if (existingTypes.includes('quiz')) {
+            setActiveTab('quiz');
+          } else {
+            setActiveTab('rubric');
+          }
+        }
       } else {
         setDraftQuestions([]);
         setDraftRubricCriteria([]);
         setDraftQuizQuestions([]);
       }
 
-      // 2. Fetch authoritative details, submissions and student answers
+      // 2. Fetch authoritative details, submissions (which also loads student answers)
       loadSubmissions(selectedAssessmentId);
       loadAssessmentDetails(selectedAssessmentId);
-      loadStudentAnswers(selectedAssessmentId);
     } else {
       setDraftQuestions([]);
       setDraftRubricCriteria([]);
@@ -597,7 +637,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
         clearTimeout(autosaveTimerRef.current);
       }
       autosaveTimerRef.current = setTimeout(() => {
-        saveDraftAnswers(studentAnswers, updated);
+        saveDraftAnswers(studentAnswersRef.current, updated);
       }, 1500);
     }
   };
@@ -617,7 +657,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
         clearTimeout(autosaveTimerRef.current);
       }
       autosaveTimerRef.current = setTimeout(() => {
-        saveDraftAnswers(studentAnswers, updated);
+        saveDraftAnswers(studentAnswersRef.current, updated);
       }, 1500);
     }
   };
@@ -637,7 +677,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
         clearTimeout(autosaveTimerRef.current);
       }
       autosaveTimerRef.current = setTimeout(() => {
-        saveDraftAnswers(updated);
+        saveDraftAnswers(updated, studentQuizAnswersRef.current);
       }, 1500);
     }
   };
@@ -646,7 +686,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
     }
-    await saveDraftAnswers(studentAnswers);
+    await saveDraftAnswers(studentAnswersRef.current, studentQuizAnswersRef.current);
   };
 
   // Load Late Submissions Report
@@ -699,6 +739,11 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     setEditPdfError(null);
     setIsReplacingPdf(false);
     setEditError(null);
+    setEditAssessmentTypes(
+      assessment.assessment_types && assessment.assessment_types.length > 0
+        ? assessment.assessment_types
+        : (assessment.questions?.length ? ['manual_questions'] : ['file_based'])
+    );
     setEditSubmissionsCount(0);
 
     try {
@@ -785,18 +830,24 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
       return;
     }
 
+    if (editingAssessment.status === 'draft' && editAssessmentTypes.length === 0) {
+      setEditError('Please select at least one assessment type.');
+      return;
+    }
+
     setIsSavingEdit(true);
     try {
       const updatePayload: any = {
         title: editTitle.trim(),
-        instructions: editInstructions.trim() || 'Refer to the uploaded Assignment PDF for questions, instructions, and rubric.',
+        instructions: editInstructions.trim() || 'Follow the instructions provided for this assessment.',
         deadline_at: deadlineDate.toISOString(),
         max_marks: Number(editMaxMarks || 50),
         max_files: Number(editMaxFiles || 1),
         allow_late: editAllowLate,
         extension_deadline_at: editAllowLate && editExtensionDeadline ? new Date(editExtensionDeadline).toISOString() : null,
         late_penalty_mode: editAllowLate ? editLatePenaltyMode : 'none',
-        late_penalty_marks: editAllowLate && editLatePenaltyMode === 'fixed' ? Number(editLatePenaltyMarks || 5) : 0
+        late_penalty_marks: editAllowLate && editLatePenaltyMode === 'fixed' ? Number(editLatePenaltyMarks || 5) : 0,
+        ...(editingAssessment.status === 'draft' ? { assessment_types: editAssessmentTypes } : {})
       };
 
       if (isReplacingPdf && editPdfBase64 && editPdfFileName) {
@@ -1347,7 +1398,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
       setFormLatePenaltyMarks(5);
       setFormMaxFiles(1);
       setFormMaxMarks(50);
-      setFormAssessmentTypes(['file_based']);
+      setFormAssessmentTypes([]);
 
       // Generate fresh idempotency key
       const nextKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
@@ -1436,7 +1487,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
 
     const types = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
       ? selectedAssessment.assessment_types
-      : (selectedAssessment.document_storage_key ? ['file_based', 'manual_questions'] : ['manual_questions']);
+      : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
 
     // 1. File-Based Validation: at least 1 file uploaded or retained from existing version
     if (types.includes('file_based')) {
@@ -1526,7 +1577,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
       const sectionStatuses: Record<string, string> = {};
       const types = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
         ? selectedAssessment.assessment_types
-        : (selectedAssessment.document_storage_key ? ['file_based', 'manual_questions'] : ['manual_questions']);
+        : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
 
       if (types.includes('file_based')) {
         sectionStatuses['file_based'] = (studentAnswerFiles.length > 0 || keepFiles) ? 'completed' : 'pending';
@@ -1623,38 +1674,87 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
     }
   };
 
+  const handleToggleDraftSection = async (sectionType: AssessmentType) => {
+    if (!selectedAssessment || selectedAssessment.status !== 'draft') return;
+    const currentTypes: AssessmentType[] = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
+      ? selectedAssessment.assessment_types
+      : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
+    const isEnabled = currentTypes.includes(sectionType);
+    if (isEnabled && currentTypes.length <= 1) {
+      setErrorMessage('At least one assessment section must remain enabled.');
+      return;
+    }
+    const nextTypes = isEnabled
+      ? currentTypes.filter(t => t !== sectionType)
+      : [...currentTypes, sectionType];
+
+    setIsUpdatingSections(true);
+    setErrorMessage(null);
+    try {
+      const result = await assessmentApi.updateAssessment(selectedAssessment.id, {
+        assessment_types: nextTypes
+      });
+      setAssessments(prev => prev.map(a => a.id === selectedAssessment.id ? { ...a, ...result.assessment } : a));
+      if (!isEnabled) {
+        setActiveTab(sectionType === 'manual_questions' ? 'questions' : sectionType);
+      } else if (
+        (activeTab === 'file_based' && !nextTypes.includes('file_based')) ||
+        (activeTab === 'questions' && !nextTypes.includes('manual_questions')) ||
+        (activeTab === 'quiz' && !nextTypes.includes('quiz'))
+      ) {
+        if (nextTypes.includes('file_based')) setActiveTab('file_based');
+        else if (nextTypes.includes('manual_questions')) setActiveTab('questions');
+        else if (nextTypes.includes('quiz')) setActiveTab('quiz');
+      }
+      setActionMessage(`Assessment sections updated: ${nextTypes.map(t => t === 'file_based' ? 'File-Based' : t === 'manual_questions' ? 'Manual Questions' : 'Quiz (MCQ)').join(' + ')}.`);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to update assessment sections.');
+    } finally {
+      setIsUpdatingSections(false);
+    }
+  };
+
   // Publication checklist: Supports all 7 combinations of File-Based, Manual Questions, and Quiz
   const publicationChecklist = () => {
-    if (!selectedAssessment) return { valid: false, errors: [] };
+    if (!selectedAssessment) return { valid: false, errors: [] as string[], disabledContentWarnings: [] as { type: AssessmentType; label: string; message: string }[] };
     const errors: string[] = [];
+    const disabledContentWarnings: { type: AssessmentType; label: string; message: string }[] = [];
 
     const types = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
       ? selectedAssessment.assessment_types
-      : (selectedAssessment.document_storage_key ? ['file_based', 'manual_questions'] : ['manual_questions']);
+      : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
 
-    // 1. File-Based validation
+    const questions = draftQuestions.length > 0 ? draftQuestions : (selectedAssessment.questions || []);
+    const quizzes = draftQuizQuestions.length > 0 ? draftQuizQuestions : (selectedAssessment.quiz_questions || []);
+    const hasDoc = Boolean(
+      selectedAssessment.document_storage_key ||
+      selectedAssessment.document_filename ||
+      (selectedAssessment.instruction_files && selectedAssessment.instruction_files.length > 0)
+    );
+    const hasWrittenInstructions = Boolean(selectedAssessment.instructions && selectedAssessment.instructions.trim().length > 0);
+
+    // 1. File-Based validation: written instructions OR instruction file is sufficient
     if (types.includes('file_based')) {
-      const hasDoc = Boolean(
-        selectedAssessment.document_storage_key || 
-        selectedAssessment.document_filename ||
-        (selectedAssessment.instruction_files && selectedAssessment.instruction_files.length > 0)
-      );
-      if (!hasDoc) {
-        errors.push('File-Based Assessment requires an instruction file (PDF, PPT, PPTX, DOC, DOCX) to be uploaded.');
+      if (!hasDoc && !hasWrittenInstructions) {
+        errors.push('File-Based Assessment requires written instructions or an uploaded instruction file.');
       }
     }
 
     // 2. Manual Questions validation
     if (types.includes('manual_questions')) {
-      const questions = draftQuestions.length > 0 ? draftQuestions : (selectedAssessment.questions || []);
       if (!questions || questions.length === 0) {
         errors.push('Manual Question-Based Assessment requires at least one question.');
       }
+    } else if (questions.length > 0) {
+      disabledContentWarnings.push({
+        type: 'manual_questions',
+        label: 'Enable Manual Questions',
+        message: `${questions.length} saved manual question(s) exist, but the Manual Questions section is currently disabled. Students will NOT see or answer them unless enabled.`
+      });
     }
 
     // 3. Quiz validation
     if (types.includes('quiz')) {
-      const quizzes = draftQuizQuestions.length > 0 ? draftQuizQuestions : (selectedAssessment.quiz_questions || []);
       if (!quizzes || quizzes.length === 0) {
         errors.push('Quiz-Based Assessment requires at least one MCQ question.');
       } else {
@@ -1663,6 +1763,12 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
           errors.push(`Quiz Question ${incompleteQuizIndex + 1} must have exactly 4 options and 1 correct answer selected.`);
         }
       }
+    } else if (quizzes.length > 0) {
+      disabledContentWarnings.push({
+        type: 'quiz',
+        label: 'Enable Quiz (MCQ)',
+        message: `${quizzes.length} saved quiz question(s) exist, but the Quiz section is currently disabled. Students will NOT see them unless enabled.`
+      });
     }
 
     // 4. Rubric validation: required for file_based or manual_questions, NOT required for quiz-only
@@ -1687,7 +1793,8 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
 
     return {
       valid: errors.length === 0,
-      errors
+      errors,
+      disabledContentWarnings
     };
   };
 
@@ -2163,7 +2270,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
           {(() => {
             const selectedTypes: AssessmentType[] = selectedAssessment.assessment_types && selectedAssessment.assessment_types.length > 0
               ? selectedAssessment.assessment_types
-              : (selectedAssessment.document_storage_key ? ['file_based', 'manual_questions'] : ['manual_questions']);
+              : (selectedAssessment.questions?.length ? ['manual_questions'] : ['file_based']);
             const hasInstructionFile = Boolean(selectedAssessment.document_storage_key || selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files.length > 0));
 
             return (
@@ -2273,14 +2380,72 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                         <Paperclip className="w-4 h-4 text-academic-primaryGreen" />
                         <span className="font-semibold text-academic-deepGreen">Submission Rules</span>
                       </div>
-                      <p className="text-[11px] text-academic-deepGreen">
-                        Max Answer Files: <span className="font-bold">{selectedAssessment.max_files || 1} file(s)</span> (PDF, PPT, PPTX, DOC, DOCX)
-                      </p>
+                      {selectedTypes.includes('file_based') ? (
+                        <p className="text-[11px] text-academic-deepGreen">
+                          Max Answer Files: <span className="font-bold">{selectedAssessment.max_files || 1} file(s)</span> (PDF, PPT, PPTX, DOC, DOCX)
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-academic-deepGreen">
+                          Online Submission: <span className="font-bold">No answer file upload required</span>
+                        </p>
+                      )}
                       <p className="text-[10px] text-academic-muted">
                         Total Marks: {selectedAssessment.max_marks || 50} Marks
                       </p>
                     </div>
                   </div>
+
+                  {/* Draft Enabled Sections Control & Mismatch Warning */}
+                  {isTeacher && selectedAssessment.status === 'draft' && (
+                    <div className="pt-2 border-t border-academic-border/70 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-academic-deepGreen">Enabled Sections:</span>
+                        <div className="flex flex-wrap gap-2">
+                          {(['file_based', 'manual_questions', 'quiz'] as AssessmentType[]).map(sec => {
+                            const active = selectedTypes.includes(sec);
+                            const label = sec === 'file_based' ? 'File-Based' : sec === 'manual_questions' ? 'Manual Questions' : 'Quiz (MCQ)';
+                            return (
+                              <button
+                                key={sec}
+                                type="button"
+                                disabled={isUpdatingSections || (active && selectedTypes.length <= 1)}
+                                onClick={() => handleToggleDraftSection(sec)}
+                                className={`px-2.5 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                                  active
+                                    ? 'bg-academic-lightGreen border-academic-primaryGreen text-academic-deepGreen'
+                                    : 'bg-academic-surface border-academic-border text-academic-muted hover:text-academic-deepGreen'
+                                } disabled:opacity-60`}
+                                title={active ? 'Click to disable section' : 'Click to enable section'}
+                              >
+                                {active ? '✓ ' : '+ '}{label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {checklist.disabledContentWarnings.length > 0 && (
+                        <div className="p-3 rounded-lg bg-[#FDF6E2] border border-[#D9BD71] text-xs text-[#6D5200] space-y-2">
+                          {checklist.disabledContentWarnings.map(w => (
+                            <div key={w.type} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <span className="flex items-start space-x-1.5">
+                                <AlertTriangle className="w-4 h-4 text-[#B28704] flex-shrink-0 mt-0.5" />
+                                <span>{w.message}</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isUpdatingSections}
+                                onClick={() => handleToggleDraftSection(w.type)}
+                                className="btn-secondary text-[11px] py-1 px-2.5 whitespace-nowrap self-start sm:self-center"
+                              >
+                                {w.label}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Assessment Detail Tab Switcher */}
@@ -2679,6 +2844,38 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
           ) : isStudent && selectedAssessment.status === 'published' ? (
             /* Student Assessment Multi-Type Answering Workspace */
             <div className="space-y-6">
+              {/* Optional Reference Instruction Attachment (when File-Based is NOT enabled) */}
+              {!selectedTypes.includes('file_based') && hasInstructionFile && (
+                <div className="card-surface p-4 border border-academic-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 rounded bg-academic-lightGreen text-academic-primaryGreen">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <p className="font-bold text-academic-deepGreen text-xs">
+                        Reference Instruction Attachment: {selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name) || 'Instructions.pdf'}
+                      </p>
+                      <p className="text-[11px] text-academic-muted">
+                        Optional teacher reference file. No answer file upload is required.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadDocument(selectedAssessment.id, selectedAssessment.document_filename || (selectedAssessment.instruction_files && selectedAssessment.instruction_files[0]?.file_name))}
+                    disabled={downloadingDocId === selectedAssessment.id}
+                    className="btn-secondary text-xs inline-flex items-center min-h-[38px]"
+                  >
+                    {downloadingDocId === selectedAssessment.id ? (
+                      <Loader2 className="w-4 h-4 mr-1.5 animate-spin text-academic-primaryGreen" />
+                    ) : (
+                      <Download className="w-4 h-4 mr-1.5 text-academic-primaryGreen" />
+                    )}
+                    <span>Download Reference</span>
+                  </button>
+                </div>
+              )}
+
               {/* SECTION 1: File-Based Assessment (if applicable) */}
               {selectedTypes.includes('file_based') && (
                 <div className="card-surface p-5 border border-academic-border space-y-4">
@@ -3067,10 +3264,17 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                       </div>
 
                       {sub ? (
-                        <span className="inline-flex items-center text-xs font-semibold text-academic-primaryGreen bg-academic-lightGreen px-2.5 py-1 rounded border border-academic-primaryGreen/30">
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                          Submitted (v{sub.active_version?.version || 1})
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selectedTypes.includes('quiz') && sub.active_version?.quiz_score !== null && sub.active_version?.quiz_score !== undefined && (
+                            <span className="inline-flex items-center text-xs font-bold text-academic-deepGreen bg-academic-paleGreen px-2.5 py-1 rounded border border-academic-border">
+                              Quiz Score: {sub.active_version.quiz_score} / {sub.active_version.quiz_total_marks ?? draftQuizQuestions.reduce((s, q) => s + (q.marks || 1), 0)}
+                            </span>
+                          )}
+                          <span className="inline-flex items-center text-xs font-semibold text-academic-primaryGreen bg-academic-lightGreen px-2.5 py-1 rounded border border-academic-primaryGreen/30">
+                            <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                            Submitted (v{sub.active_version?.version || 1})
+                          </span>
+                        </div>
                       ) : (
                         <span className="inline-flex items-center text-xs font-medium text-academic-muted bg-academic-paleGreen px-2.5 py-1 rounded border border-academic-border">
                           <Clock className="w-3.5 h-3.5 mr-1" />
@@ -3179,7 +3383,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 );
               })()}
             </div>
-          ) : activeTab === 'file_based' ? (
+          ) : activeTab === 'file_based' && selectedTypes.includes('file_based') ? (
             /* TEACHER / STAFF: File-Based Instructions Configuration */
             <div className="space-y-4">
               <div className="card-surface p-5 border border-academic-border space-y-4">
@@ -3190,10 +3394,10 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                     </span>
                     <h4 className="text-base font-bold text-academic-deepGreen flex items-center mt-1">
                       <FileText className="w-4 h-4 mr-2 text-academic-primaryGreen" />
-                      Teacher Instruction Document
+                      Teacher Instruction Document (Optional if written instructions provided)
                     </h4>
                     <p className="text-xs text-academic-muted mt-0.5">
-                      Supported formats: PDF (.pdf), PowerPoint (.ppt, .pptx), Word (.doc, .docx). Max 25 MB.
+                      Optional brief in PDF (.pdf), PowerPoint (.ppt, .pptx), or Word (.doc, .docx). Max 25 MB.
                     </p>
                   </div>
 
@@ -3352,7 +3556,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 )}
               </div>
             </div>
-          ) : activeTab === 'quiz' ? (
+          ) : activeTab === 'quiz' && selectedTypes.includes('quiz') ? (
             /* TEACHER / STAFF: Quiz (MCQ) Configuration and Builder */
             <div className="space-y-4">
               <div className="card-surface p-5 border border-academic-border space-y-4">
@@ -3695,7 +3899,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 )}
               </div>
             </div>
-          ) : (
+          ) : selectedTypes.includes('manual_questions') ? (
             /* TEACHER / STAFF: Manual Questions Configuration and Builder */
             <div className="space-y-4">
               <div className="card-surface p-5 border border-academic-border space-y-4">
@@ -3871,7 +4075,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 )}
               </div>
             </div>
-          )}
+          ) : null}
         </>
       );
     })()}
@@ -4092,9 +4296,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                           if (e.target.checked) {
                             setFormAssessmentTypes(prev => [...prev, 'file_based']);
                           } else {
-                            if (formAssessmentTypes.length > 1) {
-                              setFormAssessmentTypes(prev => prev.filter(t => t !== 'file_based'));
-                            }
+                            setFormAssessmentTypes(prev => prev.filter(t => t !== 'file_based'));
                           }
                         }}
                         className="rounded border-academic-border text-academic-primaryGreen focus:ring-academic-primaryGreen mt-0.5"
@@ -4127,9 +4329,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                           if (e.target.checked) {
                             setFormAssessmentTypes(prev => [...prev, 'manual_questions']);
                           } else {
-                            if (formAssessmentTypes.length > 1) {
-                              setFormAssessmentTypes(prev => prev.filter(t => t !== 'manual_questions'));
-                            }
+                            setFormAssessmentTypes(prev => prev.filter(t => t !== 'manual_questions'));
                           }
                         }}
                         className="rounded border-academic-border text-academic-primaryGreen focus:ring-academic-primaryGreen mt-0.5"
@@ -4162,9 +4362,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                           if (e.target.checked) {
                             setFormAssessmentTypes(prev => [...prev, 'quiz']);
                           } else {
-                            if (formAssessmentTypes.length > 1) {
-                              setFormAssessmentTypes(prev => prev.filter(t => t !== 'quiz'));
-                            }
+                            setFormAssessmentTypes(prev => prev.filter(t => t !== 'quiz'));
                           }
                         }}
                         className="rounded border-academic-border text-academic-primaryGreen focus:ring-academic-primaryGreen mt-0.5"
@@ -4201,6 +4399,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                   />
                 </div>
 
+                {formAssessmentTypes.includes('file_based') && (
                 <div>
                   <label className="block font-semibold text-academic-deepGreen mb-1">
                     Max Answer Files per Submission *
@@ -4216,6 +4415,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                   />
                   <p className="text-[10px] text-academic-muted mt-0.5">Students can submit up to this number of files (1-10).</p>
                 </div>
+                )}
               </div>
 
               {/* Late Submission Policy */}
@@ -4367,7 +4567,7 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                   <div className="flex items-start space-x-2 text-academic-primaryGreen">
                     <CheckCircle2 className="w-4 h-4 flex-shrink-0 mt-0.5" />
                     <span>
-                      All publication requirements passed: Assessment content is configured, rubric totals 50 marks, and deadline is set.
+                      All publication requirements passed for {(selectedAssessment.assessment_types || ['file_based']).map(t => t === 'file_based' ? 'File-Based' : t === 'manual_questions' ? 'Manual Questions' : 'Quiz (MCQ)').join(' + ')}, and deadline is set.
                     </span>
                   </div>
                 ) : (
@@ -4381,6 +4581,24 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                         <li key={i}>{err}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {checklist.disabledContentWarnings.length > 0 && (
+                  <div className="mt-2 p-2.5 rounded bg-[#FDF6E2] border border-[#D9BD71] text-[#6D5200] space-y-2">
+                    {checklist.disabledContentWarnings.map(w => (
+                      <div key={w.type} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="text-[11px]">{w.message}</span>
+                        <button
+                          type="button"
+                          disabled={isUpdatingSections}
+                          onClick={() => handleToggleDraftSection(w.type)}
+                          className="btn-secondary text-[11px] py-1 px-2.5 whitespace-nowrap self-start sm:self-center"
+                        >
+                          {w.label}
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -4707,10 +4925,46 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 />
               </div>
 
-              {/* Assignment PDF Replacement */}
+              {editingAssessment.status === 'draft' && (
+                <div>
+                  <label className="block font-semibold text-academic-deepGreen mb-1.5">
+                    Assessment Type(s) *
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(['file_based', 'manual_questions', 'quiz'] as AssessmentType[]).map(t => {
+                      const label = t === 'file_based' ? 'File-Based' : t === 'manual_questions' ? 'Manual Questions' : 'Quiz (MCQ)';
+                      const checked = editAssessmentTypes.includes(t);
+                      return (
+                        <label
+                          key={t}
+                          className={`flex items-center space-x-2 p-2.5 rounded border cursor-pointer ${
+                            checked ? 'border-academic-primaryGreen bg-academic-lightGreen/40' : 'border-academic-border bg-academic-surface'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setEditAssessmentTypes(prev => [...prev, t]);
+                              } else {
+                                setEditAssessmentTypes(prev => prev.filter(x => x !== t));
+                              }
+                            }}
+                            className="rounded border-academic-border text-academic-primaryGreen focus:ring-academic-primaryGreen"
+                          />
+                          <span className="font-semibold text-academic-deepGreen">{label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Assignment PDF Replacement (Optional) */}
               <div>
                 <label className="block font-semibold text-academic-deepGreen mb-1">
-                  Assignment PDF Document
+                  Assignment Instruction PDF (Optional)
                 </label>
                 <div className="p-3 border border-academic-border rounded bg-academic-paleGreen/20 space-y-2">
                   <div className="flex items-center justify-between">
@@ -4792,20 +5046,22 @@ export const AssessmentManagement: React.FC<AssessmentManagementProps> = ({ acti
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-academic-deepGreen mb-1">
-                  Max Answer Files per Submission (1-10) *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  required
-                  value={editMaxFiles}
-                  onChange={(e) => setEditMaxFiles(Math.max(1, Math.min(10, Number(e.target.value))))}
-                  className="w-full px-3 py-2 border border-academic-border rounded bg-academic-surface text-academic-deepGreen focus:outline-none focus:border-academic-primaryGreen min-h-[44px]"
-                />
-              </div>
+              {editAssessmentTypes.includes('file_based') && (
+                <div>
+                  <label className="block font-semibold text-academic-deepGreen mb-1">
+                    Max Answer Files per Submission (1-10) *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    required
+                    value={editMaxFiles}
+                    onChange={(e) => setEditMaxFiles(Math.max(1, Math.min(10, Number(e.target.value))))}
+                    className="w-full px-3 py-2 border border-academic-border rounded bg-academic-surface text-academic-deepGreen focus:outline-none focus:border-academic-primaryGreen min-h-[44px]"
+                  />
+                </div>
+              )}
 
               {/* Late Submission Policy */}
               <div className="p-3 border border-academic-border rounded bg-academic-paleGreen/30 space-y-3">

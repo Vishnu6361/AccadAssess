@@ -2080,6 +2080,7 @@ export interface StudentSubmissionDTO {
   assessment_id: string;
   assessment_title: string;
   assessment_instructions?: string;
+  assessment_types?: ('file_based' | 'manual_questions' | 'quiz')[];
   max_marks: number;
   deadline_at?: string;
   class_details?: string | null;
@@ -2099,6 +2100,12 @@ export interface StudentSubmissionDTO {
     question_prompt?: string;
     answer_text: string;
   }>;
+  quiz_answers?: Array<{
+    quiz_question_id: string;
+    selected_option_id: string;
+  }>;
+  quiz_score?: number | null;
+  quiz_total_marks?: number | null;
   versions?: any[];
   evaluation?: {
     id: string;
@@ -2516,6 +2523,12 @@ export interface StudentLedgerRowDTO {
     question_prompt?: string;
     answer_text: string;
   }>;
+  quiz_answers?: Array<{
+    quiz_question_id: string;
+    selected_option_id: string;
+  }>;
+  quiz_score?: number | null;
+  quiz_total_marks?: number | null;
   versions?: any[];
   evaluation_status: 'not_submitted' | 'pending' | 'draft' | 'completed' | 'published';
   evaluation: {
