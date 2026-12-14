@@ -377,17 +377,37 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
                   </div>
                 </div>
 
-                {/* Section: Your uploaded files */}
+                {/* Section: Uploaded files, Manual Answers & Quiz Summary */}
                 <div className="pt-3 border-t border-academic-border/70 space-y-2">
-                  <div className="flex items-center justify-between text-xs text-academic-deepGreen font-semibold">
-                    <span className="flex items-center">
-                      <Layers className="w-3.5 h-3.5 mr-1.5 text-academic-primaryGreen" />
-                      <span>Your uploaded files ({sub.files.length})</span>
-                    </span>
-                    <span className="text-[11px] text-academic-muted font-normal">
-                      {formatFileSize(sub.total_size_bytes)}
-                    </span>
-                  </div>
+                  {sub.quiz_score !== null && sub.quiz_score !== undefined && (
+                    <div className="flex items-center justify-between text-xs bg-academic-paleGreen/40 border border-academic-border rounded px-2.5 py-1.5">
+                      <span className="font-semibold text-academic-deepGreen">Quiz Score</span>
+                      <span className="font-bold text-academic-primaryGreen">
+                        {sub.quiz_score} / {sub.quiz_total_marks ?? '—'}
+                      </span>
+                    </div>
+                  )}
+
+                  {sub.answers && sub.answers.length > 0 && (
+                    <div className="flex items-center justify-between text-xs text-academic-deepGreen font-semibold">
+                      <span>Written Answers</span>
+                      <span className="text-[11px] text-academic-muted font-normal">
+                        {sub.answers.length} question(s) answered
+                      </span>
+                    </div>
+                  )}
+
+                  {sub.files.length > 0 && (
+                    <div className="flex items-center justify-between text-xs text-academic-deepGreen font-semibold">
+                      <span className="flex items-center">
+                        <Layers className="w-3.5 h-3.5 mr-1.5 text-academic-primaryGreen" />
+                        <span>Your uploaded files ({sub.files.length})</span>
+                      </span>
+                      <span className="text-[11px] text-academic-muted font-normal">
+                        {formatFileSize(sub.total_size_bytes)}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                     {sub.files.map((file) => {
@@ -541,7 +561,42 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
                 </div>
               </div>
 
+              {/* Quiz Score Summary (if quiz present) */}
+              {selectedSubmission.quiz_score !== null && selectedSubmission.quiz_score !== undefined && (
+                <div className="p-3 bg-academic-paleGreen/40 border border-academic-border rounded-lg flex items-center justify-between">
+                  <div>
+                    <p className="font-bold text-academic-deepGreen text-xs">Quiz (MCQ) Auto-Score</p>
+                    <p className="text-[10px] text-academic-muted">
+                      {selectedSubmission.quiz_answers?.length || 0} question(s) answered
+                    </p>
+                  </div>
+                  <span className="text-sm font-bold text-academic-primaryGreen">
+                    {selectedSubmission.quiz_score} / {selectedSubmission.quiz_total_marks ?? '—'}
+                  </span>
+                </div>
+              )}
+
+              {/* Written Manual Question Answers */}
+              {selectedSubmission.answers && selectedSubmission.answers.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="font-bold text-academic-deepGreen text-xs">
+                    Your Written Answers ({selectedSubmission.answers.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {selectedSubmission.answers.map((ans, idx) => (
+                      <div key={ans.question_id || idx} className="p-3 bg-academic-bg border border-academic-border rounded-lg space-y-1">
+                        <p className="text-[11px] font-bold text-academic-deepGreen">
+                          Question {ans.question_number || idx + 1}{ans.question_prompt ? `: ${ans.question_prompt}` : ''}
+                        </p>
+                        <p className="text-xs text-academic-deepGreen whitespace-pre-wrap">{ans.answer_text}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Submitted Files List */}
+              {selectedSubmission.files.length > 0 && (
               <div className="space-y-2">
                 <h4 className="font-bold text-academic-deepGreen text-xs flex items-center">
                   <Layers className="w-4 h-4 mr-1.5 text-academic-primaryGreen" />
@@ -590,6 +645,7 @@ export const StudentSubmissions: React.FC<StudentSubmissionsProps> = ({ onNaviga
                   })}
                 </div>
               </div>
+              )}
 
               {/* Evaluation Details */}
               <div className="space-y-2">

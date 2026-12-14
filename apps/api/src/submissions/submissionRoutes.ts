@@ -438,6 +438,7 @@ router.get('/student/my-submissions', requireRoles(['student']), async (req: Req
           assessment_id: sub.assessment_id,
           assessment_title: fullAss?.title || 'Assessment',
           assessment_instructions: fullAss?.instructions || '',
+          assessment_types: fullAss?.assessment_types || ['file_based'],
           max_marks: fullAss?.max_marks || 50,
           deadline_at: fullAss?.deadline_at,
           class_details: fullAss?.class_details || null,
@@ -452,6 +453,9 @@ router.get('/student/my-submissions', requireRoles(['student']), async (req: Req
           total_size_bytes: activeVer?.size_bytes || files.reduce((acc: number, f: any) => acc + (f.file_size_bytes || 0), 0),
           files,
           answers: activeVer?.answers || [],
+          quiz_answers: activeVer?.quiz_answers || [],
+          quiz_score: activeVer?.quiz_score ?? null,
+          quiz_total_marks: activeVer?.quiz_total_marks ?? null,
           versions: sub.versions || [],
           evaluation: evaluationInfo
         };

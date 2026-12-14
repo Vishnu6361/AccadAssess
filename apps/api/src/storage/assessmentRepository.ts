@@ -376,22 +376,25 @@ export class InMemoryAssessmentRepository implements IAssessmentRepository {
       if (this.inMemoryDb.assessments[idx].status !== 'draft') {
         throw new Error('Only draft assessments may be edited');
       }
+      const existing = this.inMemoryDb.assessments[idx];
+      const clearDocument = data.document_filename === '' || data.document_storage_key === null;
       this.inMemoryDb.assessments[idx] = {
-        ...this.inMemoryDb.assessments[idx],
-        title: data.title,
-        instructions: data.instructions,
-        deadline_at: data.deadline_at,
-        allow_late: Boolean(data.allow_late),
-        extension_deadline_at: data.extension_deadline_at || null,
-        late_penalty_mode: data.late_penalty_mode || 'none',
-        late_penalty_marks: data.late_penalty_marks || 0,
-        max_marks: 50,
-        document_storage_key: data.document_storage_key !== undefined ? data.document_storage_key : this.inMemoryDb.assessments[idx].document_storage_key,
-        document_filename: data.document_filename !== undefined ? data.document_filename : this.inMemoryDb.assessments[idx].document_filename,
-        document_size_bytes: data.document_size_bytes !== undefined ? data.document_size_bytes : this.inMemoryDb.assessments[idx].document_size_bytes,
-        document_mime_type: data.document_mime_type !== undefined ? data.document_mime_type : this.inMemoryDb.assessments[idx].document_mime_type,
-        assessment_types: data.assessment_types && data.assessment_types.length > 0 ? data.assessment_types : (this.inMemoryDb.assessments[idx].assessment_types || ['file_based']),
-        instruction_files: data.instruction_files !== undefined ? data.instruction_files : (this.inMemoryDb.assessments[idx].instruction_files || []),
+        ...existing,
+        title: data.title !== undefined ? data.title : existing.title,
+        instructions: data.instructions !== undefined ? data.instructions : existing.instructions,
+        deadline_at: data.deadline_at !== undefined ? data.deadline_at : existing.deadline_at,
+        allow_late: data.allow_late !== undefined ? Boolean(data.allow_late) : existing.allow_late,
+        extension_deadline_at: data.extension_deadline_at !== undefined ? (data.extension_deadline_at || null) : existing.extension_deadline_at,
+        late_penalty_mode: data.late_penalty_mode !== undefined ? (data.late_penalty_mode || 'none') : existing.late_penalty_mode,
+        late_penalty_marks: data.late_penalty_marks !== undefined ? (data.late_penalty_marks || 0) : existing.late_penalty_marks,
+        max_files: data.max_files !== undefined ? data.max_files : existing.max_files,
+        max_marks: data.max_marks !== undefined ? data.max_marks : (existing.max_marks ?? 50),
+        document_storage_key: clearDocument ? null : (data.document_storage_key !== undefined ? data.document_storage_key : existing.document_storage_key),
+        document_filename: clearDocument ? null : (data.document_filename !== undefined ? data.document_filename : existing.document_filename),
+        document_size_bytes: clearDocument ? null : (data.document_size_bytes !== undefined ? data.document_size_bytes : existing.document_size_bytes),
+        document_mime_type: clearDocument ? null : (data.document_mime_type !== undefined ? data.document_mime_type : existing.document_mime_type),
+        assessment_types: data.assessment_types && data.assessment_types.length > 0 ? data.assessment_types : (existing.assessment_types || ['file_based']),
+        instruction_files: data.instruction_files !== undefined ? data.instruction_files : (existing.instruction_files || []),
         updated_at: nowIso
       };
       ass = this.inMemoryDb.assessments[idx];
@@ -791,11 +794,12 @@ export class InMemoryAssessmentRepository implements IAssessmentRepository {
     const questions = this.inMemoryDb.questions.filter(q => q.assessment_id === id);
     const quizQuestions = (this.inMemoryDb.quiz_questions || []).filter(q => q.assessment_id === id);
 
-    // 1. File-based validation
+    // 1. File-based validation (instruction document is optional if written instructions are provided)
     if (types.includes('file_based')) {
       const hasFile = Boolean(ass.document_storage_key || (ass.instruction_files && ass.instruction_files.length > 0));
-      if (!hasFile) {
-        throw new Error('Cannot publish assessment: File-based assessment requires at least one instruction file or document');
+      const hasWrittenInstructions = Boolean(ass.instructions && ass.instructions.trim().length > 0);
+      if (!hasFile && !hasWrittenInstructions) {
+        throw new Error('Cannot publish assessment: File-based assessment requires written instructions or an instruction file');
       }
     }
 
@@ -1552,7 +1556,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
       'title', 'instructions', 'deadline_at', 'status', 'published_at', 'published_by',
       'document_storage_key', 'document_filename', 'document_size_bytes', 'document_mime_type',
       'max_files', 'allow_late', 'extension_deadline_at', 'late_penalty_mode', 'late_penalty_marks',
-      'max_marks'
+      'max_marks', 'assessment_types', 'instruction_files'
     ];
 
     const dbUpdates: Record<string, any> = {
@@ -1565,9 +1569,16 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
       }
     }
 
-    if (storageKey !== undefined) dbUpdates.document_storage_key = storageKey;
-    if (sizeBytes !== undefined) dbUpdates.document_size_bytes = sizeBytes;
-    if (mimeType !== undefined) dbUpdates.document_mime_type = mimeType;
+    if ((updates as any).document_filename === '' || (updates as any).document_storage_key === null) {
+      dbUpdates.document_storage_key = null;
+      dbUpdates.document_filename = null;
+      dbUpdates.document_size_bytes = null;
+      dbUpdates.document_mime_type = null;
+    } else {
+      if (storageKey !== undefined) dbUpdates.document_storage_key = storageKey;
+      if (sizeBytes !== undefined) dbUpdates.document_size_bytes = sizeBytes;
+      if (mimeType !== undefined) dbUpdates.document_mime_type = mimeType;
+    }
 
     const { data, error } = await this.client
       .from('assessments')
@@ -2028,16 +2039,19 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
       }
     }
 
-    let storageKey = data.document_storage_key || null;
-    let sizeBytes = data.document_size_bytes || null;
-    let mimeType = data.document_mime_type || null;
+    const clearDocument = data.document_filename === '' || data.document_storage_key === null;
+    let storageKey = clearDocument ? null : (data.document_storage_key ?? null);
+    let sizeBytes = clearDocument ? null : (data.document_size_bytes ?? null);
+    let mimeType = clearDocument ? null : (data.document_mime_type ?? null);
+    let docFilename = clearDocument ? null : (data.document_filename ?? null);
+    const effectiveTempId = assessmentId || randomUUID();
 
     if (data.document_base64 && data.document_filename) {
       const buf = Buffer.from(data.document_base64, 'base64');
-      const tempId = assessmentId || randomUUID();
-      storageKey = `assessments/${tempId}/documents/${data.document_filename}`;
+      storageKey = `assessments/${effectiveTempId}/documents/${data.document_filename}`;
       sizeBytes = buf.length;
       mimeType = data.document_mime_type || 'application/pdf';
+      docFilename = data.document_filename;
 
       const { error: uploadError } = await this.client.storage
         .from(this.bucketName)
@@ -2058,59 +2072,104 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
       }
     }
 
-    const assessmentTypes = data.assessment_types && Array.isArray(data.assessment_types) && data.assessment_types.length > 0
+    const hasExplicitAssessmentTypes = Array.isArray(data.assessment_types) && data.assessment_types.length > 0;
+    const assessmentTypesParam = hasExplicitAssessmentTypes
       ? data.assessment_types
-      : ['file_based'];
+      : (assessmentId ? null : ['file_based']);
 
-    const quizQuestionsPayload = (data.quiz_questions || []).map((q: any, idx: number) => ({
-      id: q.id || null,
-      question_text: q.question_text || '',
-      options: q.options || [],
-      correct_option_id: q.correct_option_id || '',
-      display_order: q.display_order || (idx + 1),
-      marks: Number(q.marks || 1),
-      explanation: q.explanation || null
-    }));
+    const quizQuestionsPayload = data.quiz_questions !== undefined
+      ? (data.quiz_questions || []).map((q: any, idx: number) => ({
+          id: q.id || null,
+          question_text: q.question_text || '',
+          options: q.options || [],
+          correct_option_id: q.correct_option_id || '',
+          display_order: q.display_order || (idx + 1),
+          marks: Number(q.marks || 1),
+          explanation: q.explanation || null
+        }))
+      : null;
 
-    const instructionFilesPayload = data.instruction_files || [];
+    let instructionFilesPayload: any[] | null = null;
+    if (clearDocument && data.instruction_files === undefined) {
+      instructionFilesPayload = [];
+    } else if (data.instruction_files !== undefined) {
+      instructionFilesPayload = [];
+      for (const fileEntry of (data.instruction_files || [])) {
+        const cleanedEntry: Record<string, any> = {
+          filename: fileEntry.filename,
+          mime_type: fileEntry.mime_type || 'application/pdf',
+          size_bytes: fileEntry.size_bytes ?? null,
+          storage_path: fileEntry.storage_path || null
+        };
+        if (fileEntry.file_base64 && fileEntry.filename) {
+          const buf = Buffer.from(fileEntry.file_base64, 'base64');
+          const fileStoragePath = fileEntry.storage_path || `assessments/${effectiveTempId}/instructions/${fileEntry.filename}`;
+          const { error: instUploadError } = await this.client.storage
+            .from(this.bucketName)
+            .upload(fileStoragePath, buf, {
+              contentType: cleanedEntry.mime_type,
+              upsert: true
+            });
+          if (instUploadError) {
+            throw new Error(`Failed to upload instruction file: ${instUploadError.message}`);
+          }
+          cleanedEntry.storage_path = fileStoragePath;
+          cleanedEntry.size_bytes = cleanedEntry.size_bytes ?? buf.length;
+        } else if (!cleanedEntry.storage_path && storageKey && docFilename && fileEntry.filename === docFilename) {
+          cleanedEntry.storage_path = storageKey;
+        }
+        instructionFilesPayload.push(cleanedEntry);
+      }
+    }
+
+    const questionsPayload = data.questions !== undefined
+      ? (data.questions || []).map((q: any, idx: number) => ({
+          id: q.id || null,
+          prompt: q.prompt,
+          display_order: q.display_order || (idx + 1),
+          max_marks: q.max_marks ?? 50
+        }))
+      : null;
+
+    const rubricPayload = data.rubric !== undefined
+      ? (data.rubric ? {
+          id: data.rubric.id || null,
+          title: data.rubric.title || 'Assignment Evaluation Rubric',
+          criteria: (data.rubric.criteria || []).map((c: any, idx: number) => ({
+            id: c.id || null,
+            title: (c.title || c.criterion_title || '').trim(),
+            criterion_title: (c.criterion_title || c.title || '').trim(),
+            description: c.description || '',
+            display_order: c.display_order || (idx + 1),
+            max_marks: Number(c.max_marks || c.max_score || 10)
+          }))
+        } : null)
+      : null;
 
     const { data: result, error } = await this.client.rpc('save_draft_assessment_atomic', {
       p_assessment_id: assessmentId || null,
-      p_class_subject_id: data.class_subject_id,
-      p_title: data.title,
-      p_instructions: data.instructions,
-      p_deadline_at: data.deadline_at,
-      p_allow_late: Boolean(data.allow_late),
-      p_extension_deadline_at: data.extension_deadline_at || null,
-      p_late_penalty_mode: data.late_penalty_mode || 'none',
-      p_late_penalty_marks: data.late_penalty_marks || 0,
+      p_class_subject_id: data.class_subject_id ?? null,
+      p_title: data.title ?? null,
+      p_instructions: data.instructions ?? null,
+      p_deadline_at: data.deadline_at ?? null,
+      p_allow_late: data.allow_late !== undefined ? Boolean(data.allow_late) : null,
+      p_extension_deadline_at: data.extension_deadline_at !== undefined ? (data.extension_deadline_at || null) : null,
+      p_late_penalty_mode: data.late_penalty_mode ?? null,
+      p_late_penalty_marks: data.late_penalty_marks ?? null,
       p_document_storage_key: storageKey,
-      p_document_filename: data.document_filename || null,
+      p_document_filename: docFilename,
       p_document_size_bytes: sizeBytes,
       p_document_mime_type: mimeType,
       p_caller_id: callerId,
       p_idempotency_key: data.idempotency_key || null,
-      p_questions: (data.questions || []).map((q: any, idx: number) => ({
-        id: q.id || null,
-        prompt: q.prompt,
-        display_order: q.display_order || (idx + 1),
-        max_marks: q.max_marks ?? 50
-      })),
-      p_rubric: data.rubric ? {
-        id: data.rubric.id || null,
-        title: data.rubric.title || 'Assignment Evaluation Rubric',
-        criteria: (data.rubric.criteria || []).map((c: any, idx: number) => ({
-          id: c.id || null,
-          title: (c.title || c.criterion_title || '').trim(),
-          criterion_title: (c.criterion_title || c.title || '').trim(),
-          description: c.description || '',
-          display_order: c.display_order || (idx + 1),
-          max_marks: Number(c.max_marks || c.max_score || 10)
-        }))
-      } : null,
-      p_assessment_types: assessmentTypes,
+      p_questions: questionsPayload,
+      p_rubric: rubricPayload,
+      p_assessment_types: assessmentTypesParam,
       p_quiz_questions: quizQuestionsPayload,
-      p_instruction_files: instructionFilesPayload
+      p_instruction_files: instructionFilesPayload,
+      p_max_files: data.max_files ?? null,
+      p_max_marks: data.max_marks ?? null,
+      p_clear_document: clearDocument
     });
 
     if (error) {
@@ -2123,7 +2182,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
             instructions: data.instructions,
             deadline_at: data.deadline_at,
             document_storage_key: storageKey,
-            document_filename: data.document_filename || null,
+            document_filename: docFilename,
             document_size_bytes: sizeBytes,
             document_mime_type: mimeType,
             max_files: data.max_files || 1,
@@ -2131,30 +2190,39 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
             extension_deadline_at: data.extension_deadline_at || null,
             late_penalty_mode: data.late_penalty_mode || 'none',
             late_penalty_marks: data.late_penalty_marks || 0,
-            max_marks: 50,
-            assessment_types: assessmentTypes,
-            quiz_questions: quizQuestionsPayload,
-            instruction_files: instructionFilesPayload,
+            max_marks: data.max_marks ?? 50,
+            assessment_types: assessmentTypesParam || ['file_based'],
+            quiz_questions: quizQuestionsPayload || [],
+            instruction_files: instructionFilesPayload || [],
             idempotency_key: data.idempotency_key || null,
             questions: []
           }, callerId);
           effectiveAssessmentId = created.id;
         } else {
-          await this.updateAssessment(effectiveAssessmentId, {
-            title: data.title,
-            instructions: data.instructions,
-            deadline_at: data.deadline_at,
-            allow_late: Boolean(data.allow_late),
-            extension_deadline_at: data.extension_deadline_at || null,
-            late_penalty_mode: data.late_penalty_mode || 'none',
-            late_penalty_marks: data.late_penalty_marks || 0,
-            max_marks: 50,
-            assessment_types: assessmentTypes,
-            quiz_questions: quizQuestionsPayload,
-            instruction_files: instructionFilesPayload,
-            idempotency_key: data.idempotency_key || null,
-            questions: []
-          });
+          const fallbackUpdates: Record<string, any> = {};
+          if (data.title !== undefined) fallbackUpdates.title = data.title;
+          if (data.instructions !== undefined) fallbackUpdates.instructions = data.instructions;
+          if (data.deadline_at !== undefined) fallbackUpdates.deadline_at = data.deadline_at;
+          if (data.allow_late !== undefined) fallbackUpdates.allow_late = Boolean(data.allow_late);
+          if (data.extension_deadline_at !== undefined) fallbackUpdates.extension_deadline_at = data.extension_deadline_at || null;
+          if (data.late_penalty_mode !== undefined) fallbackUpdates.late_penalty_mode = data.late_penalty_mode || 'none';
+          if (data.late_penalty_marks !== undefined) fallbackUpdates.late_penalty_marks = data.late_penalty_marks || 0;
+          if (data.max_files !== undefined) fallbackUpdates.max_files = data.max_files;
+          if (data.max_marks !== undefined) fallbackUpdates.max_marks = data.max_marks;
+          if (clearDocument) {
+            fallbackUpdates.document_storage_key = null;
+            fallbackUpdates.document_filename = '';
+            fallbackUpdates.document_size_bytes = null;
+            fallbackUpdates.document_mime_type = null;
+          } else if (storageKey || docFilename) {
+            fallbackUpdates.document_storage_key = storageKey;
+            fallbackUpdates.document_filename = docFilename;
+            fallbackUpdates.document_size_bytes = sizeBytes;
+            fallbackUpdates.document_mime_type = mimeType;
+          }
+          if (assessmentTypesParam) fallbackUpdates.assessment_types = assessmentTypesParam;
+          if (instructionFilesPayload !== null) fallbackUpdates.instruction_files = instructionFilesPayload;
+          await this.updateAssessment(effectiveAssessmentId, fallbackUpdates as any);
         }
 
         // Reconcile questions
@@ -2271,11 +2339,13 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
           }
         }
 
-        // Update assessment types & instruction files
-        await this.client.from('assessments').update({
-          assessment_types: assessmentTypes,
-          instruction_files: instructionFilesPayload
-        }).eq('id', effectiveAssessmentId);
+        // Only update assessment_types / instruction_files if explicitly provided
+        const extraPatch: Record<string, any> = {};
+        if (assessmentTypesParam) extraPatch.assessment_types = assessmentTypesParam;
+        if (instructionFilesPayload !== null) extraPatch.instruction_files = instructionFilesPayload;
+        if (Object.keys(extraPatch).length > 0) {
+          await this.client.from('assessments').update(extraPatch).eq('id', effectiveAssessmentId);
+        }
 
         return this.getFullAssessment(effectiveAssessmentId);
       }

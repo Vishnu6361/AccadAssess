@@ -283,7 +283,7 @@ router.get('/:id', async (req: Request, res: Response) => {
   if (user.roles.includes('student')) {
     if (responseAssessment.quiz_questions && Array.isArray(responseAssessment.quiz_questions)) {
       responseAssessment.quiz_questions = responseAssessment.quiz_questions.map((q: any) => {
-        const { correct_option_id, ...safeQuestion } = q;
+        const { correct_option_id, correct_option, explanation, ...safeQuestion } = q;
         return safeQuestion;
       });
     }
